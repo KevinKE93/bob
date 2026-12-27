@@ -21,6 +21,7 @@ python -B test_through.py $exe
 python -B test_lighting.py $exe
 python -B test_phases.py $exe
 python -B test_quality.py $exe
+python -B test_png.py
 curl.exe -fsSL https://codeload.github.com/Bndrwe/bob/zip/refs/tags/v1.0.1 -o "$work\bob101.zip"
 python -B verify.py "$work\rt.csv" --exe $exe --archive "$work\bob101.zip" --rt
 python -B verify.py "$work\hip.csv" --exe $exe --archive "$work\bob101.zip"

@@ -127,6 +127,30 @@ def cli(s):
     return s
 
 
+def accelerate_png(s):
+    start=s.index('    fn put_rev(&mut self, code: u32, len: u32) {')
+    end=s.index('    fn flush(&mut self)',start)
+    s=s[:start]+'''    fn put_rev(&mut self, code: u32, len: u32) {
+        self.put(code.reverse_bits() >> (32-len),len);
+    }
+'''+s[end:]
+    s=once(s,'    #[inline(never)]\n    fn put(&mut self, bits: u32, count: u32)',
+           '    #[inline]\n    fn put(&mut self, bits: u32, count: u32)')
+    s=once(s,'let mut prev = vec![usize::MAX; data.len()];',
+           'let mut prev = vec![usize::MAX; WINDOW];')
+    start=s.index('                let mut l = 0;\n                let maxl = if n - i')
+    end=s.index('                if l > best_len {',start)
+    s=s[:start]+'''                let maxl = (n-i).min(258);
+                let l = match_length(data,cand,i,best_len);
+'''+s[end:]
+    for k in ('cand','i','k'):
+        f='at' if k=='cand' else 'at_mut'
+        s=once(s,'(*prev.'+f+'('+k+'))','prev['+k+' & (WINDOW-1)]')
+    start=s.index('fn adler(data: &[u8]) -> u32 {')
+    end=s.index('/// RGB or RGBA 8-bit PNG.',start)
+    return s[:start]+(HERE/'png.rs').read_text('utf8')+'\n'+s[end:]
+
+
 def optimize(wd):
     # Reuse the per-fan scratch space. Reset it before every vertex so
     # valence changes and disconnected fans have the same initial state.
@@ -141,7 +165,7 @@ def optimize(wd):
            '''        sum.clear();
         sum.resize(k,V3::zero());
         slot.resize(k,0);''')
-    p.write_text(s,'utf8',newline='\n')
+    p.write_text(accelerate_png(s),'utf8',newline='\n')
     gpu=wd/'render/gpu.rs'
     s=once(gpu.read_text('utf8'),'    light_mode: u32,\n)',
            '    light_mode: u32,\n    warm: &mut super::Warmup,\n)')
