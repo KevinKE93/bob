@@ -6,6 +6,7 @@ HERE = Path(__file__).resolve().parent
 import hip_build as base
 from win64 import once
 from optimize import optimize
+from instrument import instrument
 
 
 def patch(path, *edits, append=''):
@@ -99,6 +100,7 @@ const CODE:'''),
     }
     let cfg = buf[0];'''))
     optimize(wd)
+    instrument(wd)
     code = kernel.decode()
     # Remove the software intersection functions from the RT translation unit.
     code = code[:code.index('BOB_DEV bool hit_tri(')] + code[code.index('BOB_DEV float reciprocal('):]

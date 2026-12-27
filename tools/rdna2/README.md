@@ -17,6 +17,7 @@ python -B probe.py $exe
 python -B test_model.py $exe
 python -B test_through.py $exe
 python -B test_lighting.py $exe
+python -B test_phases.py $exe
 curl.exe -fsSL https://codeload.github.com/Bndrwe/bob/zip/refs/tags/v1.0.1 -o "$work\bob101.zip"
 python -B verify.py "$work\rt.csv" --exe $exe --archive "$work\bob101.zip" --rt
 python -B verify.py "$work\hip.csv" --exe $exe --archive "$work\bob101.zip"
@@ -35,6 +36,12 @@ These changes apply only to the Windows compatibility build. An independent conv
 through.rs automatically groups 8–1024 well-separated cutters passing completely through a convex Z-aligned prism. It checks caps, sides, convexity, clearances, volume, area, topology and bounds. The grouped subtraction uses no displacement retry. A second path joins non-overlapping translated copies of a primitive by checking individual bounds. Unsupported geometry falls back to the original implementation. A successful batch may change triangulation and affect downstream face selection. Set the environment variables `BOB_SERIAL_CUTS` and `BOB_SERIAL_PLACEMENTS` to disable the respective optimizations. Unset them to restore normal operation.
 
 ## Rendering
+
+Set `BOB_GPU_TIMES=1` for phase durations in milliseconds on stderr. Unset it to restore quiet operation.
+`render_call` includes scene preparation, packing, HIP, cleanup and channel conversion. Encoding and writing follow it.
+`bvh` includes bounds, SAH, reordering and node pairs. HIP warmup overlaps CPU work and only its remaining wait is timed.
+`h2d` measures the wall time of the host-to-device copy calls within `buffers_and_copy`. The byte counts exclude work buffers.
+The JSON `upload` value also includes device selection, module loading, allocation and kernel lookup.
 
 tree.rs links independently built SAH subtrees without changing primitive order. GPU rendering skips CPU-only SIMD packing. winhip.rs overlaps first allocation with CPU preparation and limits outstanding short trace tiles to eight on the same stream. rt_walk.hip inlines the traversal routine. Floating-point intersection differences between CPU, HIP and RT are expected.
 

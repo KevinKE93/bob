@@ -185,13 +185,18 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
         return Err("Unsupported GPU resolution, sample count or bounce count".into());
     }
     let t0 = Instant::now();
+    let mut phase = crate::timing::Timer::start();
     let (api,name) = driver()?;
     let mut dev = Frame::load(api)?;
+    phase.lap("device_module");
+    let mut copy_ms = 0.;
     let mut buf = [null_mut();10];
     for (src,dst) in data.iter().zip(&mut buf) {
         *dst = dev.buffer(src.length)?;
         if src.length > 0 {
+            let before = Instant::now();
             api.check((api.copy)(*dst,src.bytes,src.length,1),"Uploading Bob scene")?;
+            copy_ms += ms(before);
         }
     }
     let cfg = buf[0];
@@ -202,6 +207,12 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
     let c = if bloom { dev.buffer(count*16)? } else { null_mut() };
     let out = dev.buffer(count*4)?;
     let trace_kernel = dev.function("trace_pixels")?;
+    phase.lap("buffers_and_copy");
+    if phase.enabled() {
+        let bytes: usize = data.iter().map(|s| s.length).sum();
+        eprintln!("gpu-time h2d {copy_ms:.6}");
+        eprintln!("gpu-transfer h2d_bytes {bytes} d2h_bytes {}", rgba.len());
+    }
     let upload = ms(t0);
     let t1 = Instant::now();
     // Use short tiles instead of a monolithic frame. Preserve RNG and output buffers
@@ -238,6 +249,7 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
         api.check((api.sync)(),"hipDeviceSynchronize after last trace tile")?;
     }
     let trace = ms(t1);
+    phase.lap("trace");
     let t2 = Instant::now();
     if denoise {
         dev.run(dev.function("denoise_prepare")?,w,h,&mut [arg(&cfg),arg(&paths),arg(&a)])?;
@@ -258,6 +270,11 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
         }
     }
     dev.run(dev.function("finish_image")?,w,h,&mut [arg(&cfg),arg(&settings),arg(&a),arg(&out)])?;
+    phase.lap("post");
     api.check((api.copy)(rgba.as_mut_ptr().cast(),out,rgba.len(),2),"Downloading HIP image")?;
-    Ok(Stats {name,upload,trace,finish:ms(t2),jobs})
+    let finish = ms(t2);
+    phase.lap("readback");
+    drop(dev);
+    phase.lap("release");
+    Ok(Stats {name,upload,trace,finish,jobs})
 }
