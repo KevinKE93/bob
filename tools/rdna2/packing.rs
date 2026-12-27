@@ -2,9 +2,9 @@ type Triple = [F4; 3];
 
 // Write vertices and attributes directly in leaf order, with no intermediate
 // permutation of the larger double-precision arrays. Each worker owns slices
-// in the final upload buffers. The triangle ID is the *sorted* index.
+// in the final upload buffers. The GPU derives IDs from the sorted index.
 fn pack_ordered<V: Default + Clone + Send>(
-    bvh: &super::Bvh, encode: fn(usize, Triple) -> V,
+    bvh: &super::Bvh, encode: fn(Triple) -> V,
 ) -> Result<(Vec<V>, Vec<Triple>),String> {
     let n = bvh.order.len();
     let mut vertices = vec![V::default(); n];
@@ -20,7 +20,7 @@ fn pack_ordered<V: Default + Clone + Send>(
             if !p.iter().flatten().all(|x| x.is_finite()) {
                 return Err("ROCm requires finite single-precision coordinates".to_owned());
             }
-            *v = encode(start+j,p);
+            *v = encode(p);
             let at = &bvh.attrs[k];
             *a = [xyz(at.n0, f32::from_bits(at.mat)), xyz(at.n1, f32::from_bits(at.edge)), xyz(at.n2,0.)];
         }

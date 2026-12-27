@@ -35,7 +35,9 @@ def check(exe, wd, backend):
               'buffers_and_copy','h2d','trace','post','readback','release','channels','render_call','encode','write'):
         assert 0 <= times[k] < 90000, k
     assert times['bvh'] >= times['sah'] and times['render_call'] >= times['bvh']
-    assert times['buffers_and_copy'] >= times['h2d']
+    assert times['buffers_and_copy'] >= times['h2d'] + times['alloc'] + times['rt_unpack']
+    assert times['alloc'] > 0
+    assert (times['rt_unpack'] > 0) == (backend == '--rt')
     transfer, = [l.split() for l in log if l.startswith('gpu-transfer ')]
     assert transfer[1::2] == ['h2d_bytes','d2h_bytes']
     assert int(transfer[2]) > 0 and int(transfer[4]) == 137*93*4

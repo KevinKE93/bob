@@ -73,7 +73,7 @@ def extend(wd, kernel, soft):
         let (tri,at) = pack_ordered(bvh,rt_triangle)?;
         (Vec::new(),tri,at)
     } else {
-        let (v,at) = pack_ordered(bvh,|_,p| p)?;
+        let (v,at) = pack_ordered(bvh,|p| p)?;
         (v,Vec::new(),at)
     };
 '''),
@@ -113,6 +113,7 @@ BOB_DEV F3 geometric_normal(''')
     code = (code[:code.index('// Surface rays need the closest hit.')]
             + (HERE/'rt_walk.hip').read_text('utf8') + '\n'
             + code[code.index('BOB_DEV bool closest_hit('):])
+    code += '\n'+(HERE/'upload.hip').read_text('utf8')
     obj = base.compile_device(code.encode())
     opcode = b'image_bvh64_intersect_ray'
     if (opcode in base.compile_device(soft,disassemble=True)

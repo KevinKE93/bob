@@ -208,8 +208,19 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
     let mut dev = Frame::load(api,rt,light_mode)?;
     phase.lap("device_module");
     let mut copy_ms = 0.;
-    let buf = dev.arena::<10>(std::array::from_fn(|i| data[i].length))?;
-    for (src,dst) in data.iter().zip(&buf) {
+    let mut sizes: [usize;10] = std::array::from_fn(|i| data[i].length);
+    let compact = rt && sizes[1] != 0;
+    if compact {
+        if sizes[1] % 36 != 0 || sizes[1] / 36 > 1<<25 {
+            return Err("Invalid compact RT triangle buffer".into());
+        }
+        sizes[1] = sizes[1] / 36 * 64;
+    }
+    let before = Instant::now();
+    let buf = dev.arena(sizes)?;
+    let mut alloc_ms = ms(before);
+    for (i,(src,dst)) in data.iter().zip(&buf).enumerate() {
+        if i == 1 && compact { continue; }
         if src.length > 0 {
             let before = Instant::now();
             api.check((api.copy)(*dst,src.bytes,src.length,1),"Uploading Bob scene")?;
@@ -221,15 +232,40 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
     }
     let cfg = buf[0];
     let bloom = settings[2] > 0.0;
+    // Until tracing starts the path buffer is available for staging.
+    // At low resolutions stream in slabs, with at most 4 MiB of extra space.
+    let scratch = if compact { data[1].length.min(4<<20) } else { 0 };
+    let path_bytes = (count*48).max(scratch);
+    let before = Instant::now();
     let [paths,a,b,c,out] = dev.arena([
-        count*48,count*16,if denoise || bloom { count*16 } else { 0 },
+        path_bytes,count*16,if denoise || bloom { count*16 } else { 0 },
         if bloom { count*16 } else { 0 },count*4,
     ])?;
+    alloc_ms += ms(before);
+    let mut unpack_ms = 0.;
+    if compact {
+        let kernel = dev.function("expand_rt")?;
+        let n = data[1].length / 36;
+        let step = path_bytes / 36;
+        for base in (0..n).step_by(step) {
+            let len = (n-base).min(step) as u32;
+            let before = Instant::now();
+            let src = data[1].bytes.byte_add(base*36);
+            api.check((api.copy)(paths,src,len as usize*36,1),"Uploading RT coordinates")?;
+            copy_ms += ms(before);
+            let before = Instant::now();
+            dev.run(kernel,256,len.div_ceil(256),
+                    &mut [arg(&paths),arg(&buf[1]),arg(&(base as u32)),arg(&len)])?;
+            unpack_ms += ms(before);
+        }
+    }
     let trace_kernel = dev.function("trace_pixels")?;
     phase.lap("buffers_and_copy");
     if phase.enabled() {
         let bytes: usize = data.iter().map(|s| s.length).sum();
         eprintln!("gpu-time h2d {copy_ms:.6}");
+        eprintln!("gpu-time alloc {alloc_ms:.6}");
+        eprintln!("gpu-time rt_unpack {unpack_ms:.6}");
         eprintln!("gpu-transfer h2d_bytes {bytes} d2h_bytes {}", rgba.len());
     }
     let upload = ms(t0);

@@ -39,7 +39,11 @@ through.rs automatically groups 8–1024 well-separated cutters passing complete
 
 Set `BOB_GPU_TIMES=1` for phase durations in milliseconds on stderr. Unset it to restore quiet operation.
 `render_call` includes scene preparation, packing, HIP, cleanup and channel conversion. Encoding and writing follow it.
-`bvh` includes bounds, SAH, reordering and node pairs. HIP warmup overlaps CPU work and only its remaining wait is timed.
+`bvh` includes bounds, SAH, reordering and node pairs. HIP warmup starts at evaluation and only the wait after packing is timed.
+`alloc`, `h2d` and `rt_unpack` are nested in `buffers_and_copy`. Do not add them to the enclosing duration.
+On the RT path only nine coordinate words per triangle cross the bus. A separate kernel writes the 64-byte hardware format,
+including the repeated corner and the primitive ID in leaf order. The path buffer is scratch space until tracing starts.
+Small pictures with many triangles use slabs and at most 4 MiB of extra scratch. No coordinates are quantized.
 `h2d` measures the wall time of the host-to-device copy calls within `buffers_and_copy`. The byte counts exclude work buffers.
 The JSON `upload` value also includes device selection, module loading, allocation and kernel lookup.
 

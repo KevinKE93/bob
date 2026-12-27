@@ -7,8 +7,23 @@ fn pack_rt(pairs:&[BvhNode], root:u32, vertices:&[F4])
     -> Result<(Vec<[u32;32]>,Vec<[u32;16]>,u32),String> {
     let (nodes,root) = pack_rt_nodes(pairs,root,vertices.len()/3)?;
     let triangles = vertices.chunks_exact(3).enumerate()
-        .map(|(i,v)| rt_triangle(i,v.try_into().unwrap())).collect();
+        .map(|(i,v)| {
+            let words = rt_triangle(v.try_into().unwrap());
+            let mut hw = [0u32;16];
+            hw[..9].copy_from_slice(words.as_flattened());
+            hw[9..12].copy_from_slice(&words[2]);
+            hw[12..].copy_from_slice(&[0,i as u32,i as u32,9]);
+            hw
+        }).collect();
     Ok((nodes,triangles,root))
+}
+
+#[test]
+fn upload_preserves_all_coordinate_bits() {
+    let verts = [[-0.,0.,-7.,42.],[f32::MIN_POSITIVE,-1.,f32::MAX,0.],[5.,6.,7.,0.]];
+    let packed = rt_triangle(verts);
+    assert_eq!(std::mem::size_of_val(&packed),36);
+    for i in 0..3 { assert_eq!(&packed[i], &verts[i].map(f32::to_bits)[..3]); }
 }
 
 #[test]

@@ -50,11 +50,7 @@ fn pack_rt_nodes(pairs: &[BvhNode], root: u32, n: usize)
     Ok((words,rt_root))
 }
 
-fn rt_triangle(i:usize, v:[F4;3]) -> [u32;16] {
-    let mut dst = [0;16];
-    for k in 0..4 {
-        dst[k*3..k*3+3].copy_from_slice(&v[k.min(2)].map(f32::to_bits)[..3]);
-    }
-    dst[12..16].copy_from_slice(&[0,i as u32,i as u32,9]);
-    dst
+// upload.hip expands the nine words to a 64-byte hardware node.
+fn rt_triangle(v:[F4;3]) -> [[u32;3];3] {
+    v.map(|[x,y,z,_]| [x,y,z].map(f32::to_bits))
 }
