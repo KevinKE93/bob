@@ -217,10 +217,17 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
     let t0 = Instant::now();
     let mut phase = crate::timing::Timer::start();
     let (api,name) = driver()?;
-    let (mut dev,kept) = if let Some(saved) = resident.take() {
-        if !retain || saved.mode != (rt,light_mode) || saved.root != root ||
+    let (mut dev,kept) = if let Some(mut saved) = resident.take() {
+        if !retain || saved.mode.0 != rt || saved.root != root ||
                 GEOMETRY.iter().any(|&i| data[i].length!=0) {
             return Err("Inconsistent cached HIP geometry".into());
+        }
+        // The effective sampler can change when the light count crosses
+        // four. Its module has the same geometry ABI on a given backend.
+        // The previous readback completed before this frame started.
+        if saved.mode.1 != light_mode {
+            let mut replacement = Frame::load(api,rt,light_mode)?;
+            std::mem::swap(&mut saved.dev.module,&mut replacement.module);
         }
         (saved.dev,Some(saved.geometry))
     } else { (Frame::load(api,rt,light_mode)?,None) };

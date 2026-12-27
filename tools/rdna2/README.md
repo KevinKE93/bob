@@ -59,6 +59,8 @@ tree.rs links independently built SAH subtrees without changing primitive order.
 For a multi-frame GPU render, the command can retain the last host BVH, packed geometry on the GPU and the loaded module.
 It compares vertex bits, face boundaries and indices, part order, smooth angles and effective rounding radii.
 Camera, lights, materials, images, ground and emissive sampling data are rebuilt on each frame.
+If enabling or disabling the studio rig crosses the four-light threshold, the renderer swaps
+the sampling module without retransmitting the geometry.
 Changing geometry releases the old entry before the rebuild. A key over 64 MiB disables retention for the rest
 of the sequence. Single frames take no snapshot. Nothing is written to a persistent cache.
 The render line reports `geometry_cache=off`, `miss` or `hit` for the last frame. Set `BOB_NO_REUSE=1`
@@ -101,5 +103,5 @@ Use `eval_ms` for the first command. For the renders, compare `elapsed_ms` for e
 ## Sources and notices
 
 * [Bob](https://github.com/Bndrwe/bob/tree/3c2834d1320663c1dc3793695a2037b6932c6266), MIT, including tools/metal/compat.py and lanes.rs.
-* [HIP implementation by BenjaminHornung](https://github.com/BenjaminHornung/bob/tree/99446706a106ef596d0bf2ba6ff1d751d3d2951e/tools/rocm), MIT, [PR 104](https://github.com/Bndrwe/bob/pull/104). Scene packing and device code are adapted to the Windows driver, SAH traversal and six gfx1030 modules. Glass and ripple corrections and checks draw on [YichengQiao/bob](https://github.com/YichengQiao/bob/commit/fe5dda87debcf66ce93cb96c9d6dedcbd012e753).
+* [HIP implementation by BenjaminHornung](https://github.com/BenjaminHornung/bob/tree/99446706a106ef596d0bf2ba6ff1d751d3d2951e/tools/rocm), MIT, [PR 104](https://github.com/Bndrwe/bob/pull/104). Scene packing and device code are adapted to the Windows driver, SAH traversal and eight gfx1030 modules. Glass and ripple corrections and checks draw on [YichengQiao/bob](https://github.com/YichengQiao/bob/commit/fe5dda87debcf66ce93cb96c9d6dedcbd012e753).
 * [olekspa Windows port v1.0.0](https://github.com/olekspa/rattle-blender-win64/tree/v1.0.0), Apache-2.0, modified for slot, washer, export and Windows paths. Keep the original license and notices when distributing an executable with these additions.

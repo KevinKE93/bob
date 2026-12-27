@@ -19,6 +19,10 @@ def check(exe, folder, backend, mode, flags=()):
     code = SCENE.replace('DX','0.17*frame' if mode=='position' else '0')
     code = code.replace('ANGLE','10+frame' if mode=='normals' else '10')
     code = code.replace('RAD','0.01*frame' if mode=='edges' else '0')
+    if mode=='rig':
+        # With one explicit light, studio toggles between full sampling
+        # and the requested four-light module, then back again.
+        code=code.replace('ground=true','ground=true,studio=frame==1')
     if mode=='topology':
         code=code.replace('segs=72','segs=72+frame')
     def sequence(disabled):
@@ -36,7 +40,7 @@ def check(exe, folder, backend, mode, flags=()):
         log = q.stderr.decode('utf8','replace')
         counts = [int(v) for v in re.findall(r'h2d_bytes (\d+)',log)]
         assert len(counts)==3
-        status = 'off' if disabled else ('hit' if mode=='static' else 'miss')
+        status = 'off' if disabled else ('hit' if mode in ('static','rig') else 'miss')
         assert 'geometry_cache='+status in out['render'],out['render']
         assert log.count('gpu-time sah ') == (1 if status=='hit' else 3)
         pngs = [p.read_bytes() for p in sorted(folder.glob(prefix+'_*.png'))]
@@ -45,7 +49,7 @@ def check(exe, folder, backend, mode, flags=()):
     full,uncached = sequence(True)
     copied,actual = sequence(False)
     assert actual == uncached
-    if mode=='static':
+    if mode in ('static','rig'):
         assert copied[0]==full[0] and max(copied[1:]) < min(full[1:])//10
     else:
         assert copied==full
@@ -60,3 +64,6 @@ if __name__=='__main__':
                 check(exe,Path(tmp),backend,mode)
         with tempfile.TemporaryDirectory() as tmp:
             check(exe,Path(tmp),backend,'static',['--quality'])
+        for sampler in ('balanced','preview'):
+            with tempfile.TemporaryDirectory() as tmp:
+                check(exe,Path(tmp),backend,'rig',['--light-mode',sampler])
