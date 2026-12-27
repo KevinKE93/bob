@@ -48,20 +48,32 @@ def model(source):
 
 
 def render(source):
+    source=once(source,'    for m in parts {\n        let sh = shade(m);',
+                '    shade_parts(parts, est, gpu, |m,sh| {')
+    source=once(source,'            k = k.plus(3);\n        }\n    }\n    if tris.is_empty() {',
+                '            k = k.plus(3);\n        }\n        Ok(())\n    })?;\n    if tris.is_empty() {')
+    source+='\n'+(HERE/'prepare.rs').read_text('utf8')
     # A subtree has its own node indices and a disjoint slice of the
     # permutation. Rebase interior indices and leaf offsets as it is linked.
     start=source.index('        let mut nodes: Vec<Node> = Vec::with_capacity(n);')
     end=source.index('        // Free the build temporaries',start)
     split=source[start:end].replace('(*idx.at(k))','idx[k]').replace('(*idx.at(a))','idx[a]')
-    # Only fork at the root of each slice. Beyond this point the existing
-    # iterative SAH code continues unchanged, including its tie-breaking.
+    split=once(split,'            let mut best_cost = rl(1e300);',
+               '''            let bins = sah_bins::<B>(boxes, &idx[s..e], clo, chi);
+            let mut best_cost = rl(1e300);''')
+    begin=split.index('                    let mut bc = [0usize; B];')
+    finish=split.index('                    let mut slo = ',begin)
+    split=split[:begin]+'                    let (bc,bl,bh) = &bins[axis];\n'+split[finish:]
+    # Only fork at the root of each slice. Assign workers in proportion to
+    # the child sizes; isolated geometry can make the first split very uneven.
     def fork_at_root(match):
         indent=match[1]
-        return indent+'''if ni==0 && workers>1 && n>=32768 && mid>=1024 && n-mid>=1024 {
+        return indent+'''if ni==0 && workers>1 && n>=24576 {
 '''+indent+'''    let (left,right)=idx.split_at_mut(mid);
+'''+indent+'''    let lw=((workers*mid+n/2)/n).clamp(1,workers-1);
 '''+indent+'''    let (a,b)=std::thread::scope(|scope|{
-'''+indent+'''        let other=scope.spawn(||build_nodes(boxes,right,workers/2));
-'''+indent+'''        let a=build_nodes(boxes,left,workers-workers/2);
+'''+indent+'''        let other=scope.spawn(||build_nodes(boxes,right,workers-lw));
+'''+indent+'''        let a=build_nodes(boxes,left,lw);
 '''+indent+'''        (a,other.join().expect("BVH worker failed"))
 '''+indent+'''    });
 '''+indent+'''    return join_nodes(nodes,a,b,mid);
@@ -69,7 +81,7 @@ def render(source):
 '''+match[0]
     split,n=re.subn(r'^( +)let l = nodes\.len\(\);',fork_at_root,split,flags=re.M)
     if n!=2: raise ValueError('Unexpected SAH splitter')
-    source=source[:start]+'''        let workers=if gpu {std::thread::available_parallelism().map_or(1,usize::from).min(8)} else {1};
+    source=source[:start]+'''        let workers=if gpu {std::thread::available_parallelism().map_or(1,usize::from).min(12)} else {1};
         let nodes=build_nodes(&boxes,&mut idx,workers);
 '''+source[end:]
     source=once(source,'        stack = Vec::new();\n','')
@@ -99,6 +111,20 @@ def cli(s):
 
 
 def optimize(wd):
+    # Reuse the per-fan scratch space. Reset it before every vertex so
+    # valence changes and disconnected fans have the same initial state.
+    p=wd/'export.rs'
+    s=once(p.read_text('utf8'),'    let cos_t = deg(m.smooth).cos();',
+           '''    let cos_t = deg(m.smooth).cos();
+    let mut root: Vec<usize> = Vec::new();
+    let mut sum: Vec<V3> = Vec::new();
+    let mut slot: Vec<usize> = Vec::new();''')
+    s=once(s,'        let mut root: Vec<usize> = Vec::with_capacity(k);','        root.clear();')
+    s=once(s,'        let mut sum = vec![V3::zero(); k];\n        let mut slot = vec![0usize; k];',
+           '''        sum.clear();
+        sum.resize(k,V3::zero());
+        slot.resize(k,0);''')
+    p.write_text(s,'utf8',newline='\n')
     gpu=wd/'render/gpu.rs'
     gpu.write_text(gpu.read_text('utf8')+'\npub(super) fn prepare()->Result<(),String>{winhip::prepare()}\n',
                    'utf8',newline='\n')

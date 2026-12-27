@@ -14,3 +14,27 @@ fn join_nodes(mut out:Vec<Node>, mut left:Vec<Node>, mut right:Vec<Node>, mid:us
     out.extend_from_slice(&right[1..]);
     out
 }
+
+// Fetch each primitive once for all three axes. Keep the original double
+// precision, insertion order and X/Y/Z split tie-breaks.
+fn sah_bins<const B:usize>(boxes:&[(V3,V3)], ids:&[usize], lo:V3, hi:V3)
+    -> [([usize;B], [V3;B], [V3;B]);3] {
+    let mut bins = [([0;B], [V3::splat(rl(1e300));B], [V3::splat(rl(-1e300));B]);3];
+    let scale = [0,1,2].map(|a| {
+        let d = hi.axis(a) - lo.axis(a);
+        if d > rl(1e-12) { B as f64 / d } else { rl(0.) }
+    });
+    for &i in ids {
+        let (l,h) = boxes[i];
+        let c = l.add(h).mul(rl(0.5));
+        for a in 0..3 {
+            if scale[a] == rl(0.) { continue; }
+            let b = ((c.axis(a) - lo.axis(a)) * scale[a]).to_usize().min(B-1);
+            let (counts,lower,upper) = &mut bins[a];
+            counts[b] += 1;
+            lower[b] = lower[b].min(l);
+            upper[b] = upper[b].max(h);
+        }
+    }
+    bins
+}
