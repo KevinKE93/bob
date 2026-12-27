@@ -90,10 +90,9 @@ def render(source):
                 '''let (quads,first) = if gpu {
             (Vec::new(),nodes.iter().map(|node|node.start).collect::<Vec<u32>>())
         } else {quads(&nodes,&tris)};''')
-    source=once(source,'    let t_start = clock();','''    let t_start = clock();
-    let warm = gpu.then(||std::thread::spawn(gpu::prepare));''')
-    source=once(source,'let bvh = Bvh::build(tris, attrs);','''let bvh = Bvh::build(tris, attrs, gpu);
-    if let Some(task)=warm {task.join().map_err(|_|"HIP initialization thread failed")??;}''')
+    source=once(source,'let bvh = Bvh::build(tris, attrs);','let bvh = Bvh::build(tris, attrs, gpu);')
+    source=once(source,'light_mode: u32, clock: C','light_mode: u32, warm: &mut Warmup, clock: C')
+    source=once(source,'nlights, rt, light_mode);','nlights, rt, light_mode, warm);')
     return source+'\n'+(HERE/'tree.rs').read_text('utf8')+'''
 fn build_nodes(boxes:&[(V3,V3)],idx:&mut [usize],workers:usize)->Vec<Node> {
         let n=idx.len();
@@ -101,6 +100,11 @@ fn build_nodes(boxes:&[(V3,V3)],idx:&mut [usize],workers:usize)->Vec<Node> {
 
 
 def cli(s):
+    s=once(s,'    let mut it = Interp::new();',
+           '    let mut warm = render::Warmup::new(o.gpu && !o.renders.is_empty());\n    let mut it = Interp::new();')
+    s=once(s,'fn render_frame(it:','fn render_frame(warm: &mut render::Warmup, it:')
+    s=once(s,'render_frame(&mut it,','render_frame(&mut warm, &mut it,')
+    s=once(s,'o.rt, o.light_mode, ||','o.rt, o.light_mode, warm, ||')
     s=once(s,'    let mut chosen: Vec<(String, Mesh)> = Vec::new();',
            '    let mut chosen: Vec<(&str, &Mesh)> = Vec::new();')
     s=once(s,'            chosen.push((st(n), m.clone()));','            chosen.push((n, m));')
@@ -126,7 +130,11 @@ def optimize(wd):
         slot.resize(k,0);''')
     p.write_text(s,'utf8',newline='\n')
     gpu=wd/'render/gpu.rs'
-    gpu.write_text(gpu.read_text('utf8')+'\npub(super) fn prepare()->Result<(),String>{winhip::prepare()}\n',
+    s=once(gpu.read_text('utf8'),'    light_mode: u32,\n)',
+           '    light_mode: u32,\n    warm: &mut super::Warmup,\n)')
+    s=once(s,'    let packed_ms = begin.elapsed().as_secs_f64()*1000.0;',
+           '    let packed_ms = begin.elapsed().as_secs_f64()*1000.0;\n    warm.wait()?;')
+    gpu.write_text(s+'\npub(super) fn prepare()->Result<(),String>{winhip::prepare()}\n',
                    'utf8',newline='\n')
     for file,transform in [('lang',model), ('render',render), ('cli',cli)]:
         p=wd/(file+'.rs')
