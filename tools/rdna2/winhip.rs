@@ -125,6 +125,17 @@ struct Frame {
     buffers: Vec<Ptr>,
 }
 
+// One owner on the rendering thread, scoped to one CLI invocation. The
+// first allocation(s) hold geometry. Later ones expire at the readback.
+pub(crate) struct Resident {
+    dev: Frame,
+    geometry: [Ptr;4],
+    pub(crate) root: u32,
+    mode: (bool,u32),
+}
+
+const GEOMETRY: [usize;4] = [1,2,3,9];
+
 impl Drop for Frame {
     fn drop(&mut self) {
         unsafe {
@@ -195,7 +206,8 @@ fn ms(t: Instant) -> f64 { t.elapsed().as_secs_f64() * 1000.0 }
 // Safety: input blobs refer to live, initialized arrays packed by gpu::render.
 // Their layouts match the static assertions in the COMGR compilation.
 pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
-                            rgba: &mut [u8], frame: [u32;4], rt: bool, light_mode: u32) -> Result<Stats> {
+                            rgba: &mut [u8], frame: [u32;4], rt: bool, light_mode: u32,
+                            root:u32, retain:bool, resident:&mut Option<Resident>) -> Result<Stats> {
     let [w,h,spp,bounces] = frame;
     let count = w as usize * h as usize;
     if count == 0 || count > 1<<25 || spp == 0 || spp > 65536 || rgba.len() != count*4
@@ -205,7 +217,13 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
     let t0 = Instant::now();
     let mut phase = crate::timing::Timer::start();
     let (api,name) = driver()?;
-    let mut dev = Frame::load(api,rt,light_mode)?;
+    let (mut dev,kept) = if let Some(saved) = resident.take() {
+        if !retain || saved.mode != (rt,light_mode) || saved.root != root ||
+                GEOMETRY.iter().any(|&i| data[i].length!=0) {
+            return Err("Inconsistent cached HIP geometry".into());
+        }
+        (saved.dev,Some(saved.geometry))
+    } else { (Frame::load(api,rt,light_mode)?,None) };
     phase.lap("device_module");
     let mut copy_ms = 0.;
     let mut sizes: [usize;10] = std::array::from_fn(|i| data[i].length);
@@ -217,7 +235,13 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
         sizes[1] = sizes[1] / 36 * 64;
     }
     let before = Instant::now();
-    let buf = dev.arena(sizes)?;
+    let geometry = if let Some(p) = kept { p } else if retain {
+        dev.arena(GEOMETRY.map(|i| sizes[i]))?
+    } else { [null_mut();4] };
+    let persistent = dev.buffers.len();
+    if retain { for i in GEOMETRY { sizes[i] = 0; } }
+    let mut buf = dev.arena(sizes)?;
+    if retain { for (i,p) in GEOMETRY.into_iter().zip(geometry) { buf[i] = p; } }
     let mut alloc_ms = ms(before);
     for (i,(src,dst)) in data.iter().zip(&buf).enumerate() {
         if i == 1 && compact { continue; }
@@ -329,7 +353,10 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
     api.check((api.copy)(rgba.as_mut_ptr().cast(),out,rgba.len(),2),"Downloading HIP image")?;
     let finish = ms(t2);
     phase.lap("readback");
-    drop(dev);
+    if retain {
+        for ptr in dev.buffers.drain(persistent..) { (api.free)(ptr); }
+        *resident = Some(Resident { dev, geometry, root, mode:(rt,light_mode) });
+    } else { drop(dev); }
     phase.lap("release");
     Ok(Stats {name,upload,trace,finish,jobs})
 }

@@ -29,9 +29,10 @@ def instrument(wd):
     ])
     marks('render.rs', [
         ('    let t_start = clock();', start),
+        ('        (prev.bvh, prev.edges, prev.tex, prev.lo, prev.hi)', '    '+lap('geometry')),
         ('    let bvh = Bvh::build(tris, attrs, gpu);', lap('geometry')),
         ('    let t_bvh = clock() - t_start;', lap('bvh')),
-        ('        return gpu::render(&ctx,', '    '+lap('scene')),
+        ('        let result = gpu::render(&ctx,', '    '+lap('scene')),
         ('        let n = tris.len();\n        let mut boxes:', '    '+start),
         ('        let nodes=build_nodes(&boxes,', '    '+lap('bounds')),
         ('        // Free the build temporaries', '    '+lap('sah')),
@@ -39,7 +40,7 @@ def instrument(wd):
         ('        Bvh { pairs, quads, root:', '    '+lap('pairs')),
     ])
     marks('render/gpu.rs', [
-        ('    warm.wait()?;', start),
+        ('    session.wait()?;', start),
         ('    let timing = unsafe {', lap('warm_wait')),
         ('    let mut rgb = Vec::with_capacity(w * h * 3);', start),
         ('    Ok(Image { w, h, rgb, a, stats })', lap('channels')),

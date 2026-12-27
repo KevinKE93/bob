@@ -22,6 +22,7 @@ python -B test_lighting.py $exe
 python -B test_phases.py $exe
 python -B test_quality.py $exe
 python -B test_png.py
+python -B test_reuse.py $exe
 curl.exe -fsSL https://codeload.github.com/Bndrwe/bob/zip/refs/tags/v1.0.1 -o "$work\bob101.zip"
 python -B verify.py "$work\rt.csv" --exe $exe --archive "$work\bob101.zip" --rt
 python -B verify.py "$work\hip.csv" --exe $exe --archive "$work\bob101.zip"
@@ -52,6 +53,19 @@ Small pictures with many triangles use slabs and at most 4 MiB of extra scratch.
 The JSON `upload` value also includes device selection, module loading, allocation and kernel lookup.
 
 tree.rs links independently built SAH subtrees without changing primitive order. GPU rendering skips CPU-only SIMD packing. winhip.rs overlaps first allocation with CPU preparation and limits outstanding short trace tiles to eight on the same stream. rt_walk.hip inlines the traversal routine. Floating-point intersection differences between CPU, HIP and RT are expected.
+
+### Camera and lighting sequences
+
+For a multi-frame GPU render, the command can retain the last host BVH, packed geometry on the GPU and the loaded module.
+It compares vertex bits, face boundaries and indices, part order, smooth angles and effective rounding radii.
+Camera, lights, materials, images, ground and emissive sampling data are rebuilt on each frame.
+Changing geometry releases the old entry before the rebuild. A key over 64 MiB disables retention for the rest
+of the sequence. Single frames take no snapshot. Nothing is written to a persistent cache.
+The render line reports `geometry_cache=off`, `miss` or `hit` for the last frame. Set `BOB_NO_REUSE=1`
+for a comparison without reuse. On a hit the trace still runs, and the transfer count includes only updated data.
+
+The PNG writer limits match history to the DEFLATE window. Large images can be encoded in parallel where two
+absent three-byte strings establish a safe token boundary. The emitted stream is independent of thread count.
 
 ### Optional quality mode
 

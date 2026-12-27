@@ -79,7 +79,7 @@ def extend(wd, kernel, soft):
         ('--device hip|cpu','--rt (RDNA2 hardware intersections), --device hip|hiprt|cpu, --light-mode full|balanced|preview (GPU, full by default), --quality (GPU, full lighting)'),
         ('render::render(sc, &all, o.gpu,','render::render(sc, &all, o.gpu, o.rt, if o.quality {3} else {o.light_mode},'),
         ('--gpu accelerates rendering only.', '--gpu and --rt accelerate rendering only.'),
-        ('CPU + HIP gfx1030','CPU + HIP + RDNA2 RT gfx1030 lighting+CSG'),
+        ('CPU + HIP gfx1030','CPU + HIP + RDNA2 RT gfx1030 frame+quality'),
         (r'say(&format!("hip    {}\n", render::device()?));',
          r'''say(&format!("hip    {}\n", render::device()?));
             say("hiprt  same gfx1030 GPU, RDNA2 hardware BVH4 + triangles (--rt)\n");'''))
@@ -90,7 +90,11 @@ def extend(wd, kernel, soft):
     packed=(mod/'gpu.rs').read_text('utf8')
     old=packed[packed.index('    let mut vertices = Vec::with_capacity(n * 3);'):packed.index('    let edges: Vec<_>')]
     patch(mod/'gpu.rs',
-        (old,'''    let (vertices,triangles,attrs) = if rt {
+        (old,'''    let reused = session.device.is_some();
+    let reuse_name = if reused {"hit"} else if session.sequence {"miss"} else {"off"};
+    let (vertices,triangles,attrs) = if reused {
+        (Vec::new(),Vec::new(),Vec::new())
+    } else if rt {
         let (tri,at) = pack_ordered(bvh,rt_triangle)?;
         (Vec::new(),tri,at)
     } else {
@@ -102,17 +106,24 @@ def extend(wd, kernel, soft):
         ('    let cfg = Config {', '''    let light_mode=if lights.len()>=4 || light_mode==3 {light_mode} else {0};
     let mode_name=["full","balanced","preview","full quality=on"][light_mode as usize];
     let cfg = Config {'''),
-        ('jobs={}', 'jobs={} light_mode={mode_name}'),
-        ('let (nodes, root) = pack_pairs(bvh)?;', '''let (nodes, root) = pack_pairs(bvh)?;
+        ('jobs={}', 'jobs={} light_mode={mode_name} geometry_cache={reuse_name}'),
+        ('let edges: Vec<_> = ctx.edges.iter().map(|&v| xyz(v, 0.0)).collect();',
+         'let edges: Vec<_> = if reused { Vec::new() } else { ctx.edges.iter().map(|&v| xyz(v, 0.0)).collect() };'),
+        ('let (nodes, root) = pack_pairs(bvh)?;', '''let (nodes,hw,root) = if let Some(ref saved) = session.device {
+        (Vec::new(), Vec::new(), saved.root)
+    } else {
+    let (nodes,root) = pack_pairs(bvh)?;
     let (hw,root) = if rt { pack_rt_nodes(&nodes,root,n)? } else { (Vec::new(),root) };
-    let nodes = if rt { Vec::new() } else { nodes };'''),
+    let nodes = if rt { Vec::new() } else { nodes };
+    (nodes,hw,root)
+    };'''),
         ('blob(&vertices),','if rt { blob(&triangles) } else { blob(&vertices) },'),
         ('blob(&nodes),','if rt { blob(&hw) } else { blob(&nodes) },'),
-        ('&mut rgba,cfg.frame)','&mut rgba,cfg.frame,rt,light_mode)'),
+        ('&mut rgba,cfg.frame)','&mut rgba,cfg.frame,rt,light_mode,root,session.sequence,&mut session.device)'),
         ('let stats = format!(','''let backend = if rt {"hiprt"} else {"hip"};
     let stats = format!('''),
         ('render backend=hip ','render backend={backend} '),
-        append='\n'+(HERE/'rt_nodes.rs').read_text('utf8')+'\n'+(HERE/'packing.rs').read_text('utf8'))
+        append='\npub(super) use winhip::Resident;\n'+(HERE/'rt_nodes.rs').read_text('utf8')+'\n'+(HERE/'packing.rs').read_text('utf8'))
     gpu = mod/'gpu'
     (gpu/'layout.rs').write_bytes((HERE/'layout.rs').read_bytes())
     optimize(wd)

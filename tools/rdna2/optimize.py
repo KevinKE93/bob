@@ -103,9 +103,38 @@ def render(source):
     source=once(source,'(*bvh.attrs.at(k)).mat','(*bvh.attrs.at(original)).mat')
     source=once(source,'bvh.tris[k].e1.cross(bvh.tris[k].e2)',
                 'bvh.tris[original].e1.cross(bvh.tris[original].e2)')
-    source=once(source,'let bvh = Bvh::build(tris, attrs);','let bvh = Bvh::build(tris, attrs, gpu);')
-    source=once(source,'light_mode: u32, clock: C','light_mode: u32, warm: &mut Warmup, clock: C')
-    source=once(source,'nlights, rt, light_mode);','nlights, rt, light_mode, warm);')
+    source=once(source,'    let mut mats: Vec<Material> = Vec::new();\n','')
+    source=once(source,'''        let mut mt = (*m.mat).clone();
+        if mt.fx.x <= rl(0.0) {
+            mt.fx.x = rs.round;
+        }''','        let mt = frame_material(m,rs.round);')
+    source=once(source,'    // Build geometry.', '''    let mut mats = Vec::with_capacity(parts.len()+1);
+    let key = if session.sequence { geometry_key(parts,rs.round) } else { None };
+    session.sequence = key.is_some();
+    let reuse = session.saved.take().filter(|prev| Some(&prev.key) == key.as_ref());
+    let (bvh,edges,mut tex,lo,hi) = if let Some(prev) = reuse {
+        mats.extend(parts.iter().map(|m| frame_material(m,rs.round)));
+        (prev.bvh, prev.edges, prev.tex, prev.lo, prev.hi)
+    } else {
+    session.device = None;
+    // Build geometry.''')
+    source=once(source,'    let ntris = tris.len();\n    let bvh = Bvh::build(tris, attrs);',
+                '''    let bvh = Bvh::build(tris, attrs, gpu);
+    (bvh, edges, tex, lo, hi)
+    };
+    let ntris = bvh.tris.len();''')
+    source=once(source,'    while k < bvh.tris.len() {',
+                '''    if mats.iter().any(|m|m.emissive.mul(m.emission_strength).max_comp()>rl(0.)) {
+    while k < bvh.tris.len() {''')
+    source=once(source,'    let spp = if rs.spp < 1','    }\n    let spp = if rs.spp < 1')
+    source=once(source,'light_mode: u32, clock: C','light_mode: u32, session: &mut Session, clock: C')
+    source=once(source,'        return gpu::render(&ctx,','        let result = gpu::render(&ctx,')
+    source=once(source,'nlights, rt, light_mode);','''nlights, rt, light_mode, session)?;
+        if let Some(key) = key {
+            tex.truncate(parts.len()); // The optional ground is per-frame.
+            session.saved = Some(Prepared { key, bvh, edges, tex, lo, hi });
+        }
+        return Ok(result);''')
     return source+'\n'+(HERE/'tree.rs').read_text('utf8')+'''
 fn build_nodes(boxes:&[(V3,V3)],idx:&mut [usize],workers:usize)->Vec<Node> {
         let n=idx.len();
@@ -113,11 +142,14 @@ fn build_nodes(boxes:&[(V3,V3)],idx:&mut [usize],workers:usize)->Vec<Node> {
 
 
 def cli(s):
+    s=once(s,'    let mut render_stats = String::new();',
+           '''    session.sequence = o.gpu && n>1 && std::env::var_os("BOB_NO_REUSE").is_none();
+    let mut render_stats = String::new();''')
     s=once(s,'    let mut it = Interp::new();',
-           '    let mut warm = render::Warmup::new(o.gpu && !o.renders.is_empty());\n    let mut it = Interp::new();')
-    s=once(s,'fn render_frame(it:','fn render_frame(warm: &mut render::Warmup, it:')
-    s=once(s,'render_frame(&mut it,','render_frame(&mut warm, &mut it,')
-    s=once(s,'else {o.light_mode}, ||','else {o.light_mode}, warm, ||')
+           '    let mut session = render::Session::new(o.gpu && !o.renders.is_empty());\n    let mut it = Interp::new();')
+    s=once(s,'fn render_frame(it:','fn render_frame(session: &mut render::Session, it:')
+    s=once(s,'render_frame(&mut it,','render_frame(&mut session, &mut it,')
+    s=once(s,'else {o.light_mode}, ||','else {o.light_mode}, session, ||')
     s=once(s,'    let mut chosen: Vec<(String, Mesh)> = Vec::new();',
            '    let mut chosen: Vec<(&str, &Mesh)> = Vec::new();')
     s=once(s,'            chosen.push((st(n), m.clone()));','            chosen.push((n, m));')
@@ -187,9 +219,9 @@ def optimize(wd):
     p.write_text(accelerate_png(s),'utf8',newline='\n')
     gpu=wd/'render/gpu.rs'
     s=once(gpu.read_text('utf8'),'    light_mode: u32,\n)',
-           '    light_mode: u32,\n    warm: &mut super::Warmup,\n)')
+           '    light_mode: u32,\n    session: &mut super::Session,\n)')
     s=once(s,'    let packed_ms = begin.elapsed().as_secs_f64()*1000.0;',
-           '    let packed_ms = begin.elapsed().as_secs_f64()*1000.0;\n    warm.wait()?;')
+           '    let packed_ms = begin.elapsed().as_secs_f64()*1000.0;\n    session.wait()?;')
     gpu.write_text(s+'\npub(super) fn prepare()->Result<(),String>{winhip::prepare()}\n',
                    'utf8',newline='\n')
     for file,transform in [('lang',model), ('render',render), ('cli',cli)]:
