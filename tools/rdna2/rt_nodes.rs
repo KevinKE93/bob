@@ -1,10 +1,9 @@
 // Binned SAH and primitive order come from Bob. Collapse two binary levels
 // into one four-child node. No spatial splitting (transparent crossings must
 // be counted once). See AMD RDNA 2 ISA, tables 49 and 50.
-fn pack_rt(pairs: &[BvhNode], root: u32, verts: &[F4])
-    -> Result<(Vec<[u32;32]>,Vec<[u32;16]>,u32),String> {
-    let n = verts.len()/3;
-    if n == 0 { return Ok((Vec::new(),Vec::new(),0)); }
+fn pack_rt_nodes(pairs: &[BvhNode], root: u32, n: usize)
+    -> Result<(Vec<[u32;32]>,u32),String> {
+    if n == 0 { return Ok((Vec::new(),0)); }
     if n > (1<<25) { return Err("RT leaf index exceeds 25 bits, use --gpu".into()); }
     // Low three bits select the hardware node type. Boxes hold up to four
     // software tags returned in near-first order. A leaf tags a run of 1..16
@@ -48,14 +47,14 @@ fn pack_rt(pairs: &[BvhNode], root: u32, verts: &[F4])
     }
     let mut words = Vec::with_capacity(pairs.len()/2);
     let rt_root = encode(root,0,pairs,&mut words)?;
-    let mut triangles = Vec::with_capacity(n);
-    for (i,v) in verts.chunks_exact(3).enumerate() {
-        let mut dst = [0;16];
-        for k in 0..4 {
-            dst[k*3..k*3+3].copy_from_slice(&v[k.min(2)].map(f32::to_bits)[..3]);
-        }
-        dst[12..16].copy_from_slice(&[0,i as u32,i as u32,9]);
-        triangles.push(dst);
+    Ok((words,rt_root))
+}
+
+fn rt_triangle(i:usize, v:[F4;3]) -> [u32;16] {
+    let mut dst = [0;16];
+    for k in 0..4 {
+        dst[k*3..k*3+3].copy_from_slice(&v[k.min(2)].map(f32::to_bits)[..3]);
     }
-    Ok((words,triangles,rt_root))
+    dst[12..16].copy_from_slice(&[0,i as u32,i as u32,9]);
+    dst
 }

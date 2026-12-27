@@ -66,16 +66,24 @@ def extend(wd, kernel, soft):
     patch(wd/'render.rs',
         ('gpu: bool, clock: C','gpu: bool, rt: bool, light_mode: u32, clock: C'),
         ('exp, bl, nlights);','exp, bl, nlights, rt, light_mode);'))
+    packed=(mod/'gpu.rs').read_text('utf8')
+    old=packed[packed.index('    let mut vertices = Vec::with_capacity(n * 3);'):packed.index('    let edges: Vec<_>')]
     patch(mod/'gpu.rs',
+        (old,'''    let (vertices,triangles,attrs) = if rt {
+        let (tri,at) = pack_ordered(bvh,rt_triangle)?;
+        (Vec::new(),tri,at)
+    } else {
+        let (v,at) = pack_ordered(bvh,|_,p| p)?;
+        (v,Vec::new(),at)
+    };
+'''),
         ('nlights: usize,\n)','nlights: usize,\n    rt: bool,\n    light_mode: u32,\n)'),
         ('    let cfg = Config {', '''    let light_mode=if lights.len()>=4 {light_mode} else {0};
     let mode_name=["full","balanced","preview"][light_mode as usize];
     let cfg = Config {'''),
         ('jobs={}', 'jobs={} light_mode={mode_name}'),
         ('let (nodes, root) = pack_pairs(bvh)?;', '''let (nodes, root) = pack_pairs(bvh)?;
-    let (hw,triangles,root) = if rt { pack_rt(&nodes,root,&vertices)? }
-                              else { (Vec::new(),Vec::new(),root) };
-    let vertices = if rt { Vec::new() } else { vertices };
+    let (hw,root) = if rt { pack_rt_nodes(&nodes,root,n)? } else { (Vec::new(),root) };
     let nodes = if rt { Vec::new() } else { nodes };'''),
         ('blob(&vertices),','if rt { blob(&triangles) } else { blob(&vertices) },'),
         ('blob(&nodes),','if rt { blob(&hw) } else { blob(&nodes) },'),
@@ -83,7 +91,7 @@ def extend(wd, kernel, soft):
         ('let stats = format!(','''let backend = if rt {"hiprt"} else {"hip"};
     let stats = format!('''),
         ('render backend=hip ','render backend={backend} '),
-        append='\n'+(HERE/'rt_nodes.rs').read_text('utf8'))
+        append='\n'+(HERE/'rt_nodes.rs').read_text('utf8')+'\n'+(HERE/'packing.rs').read_text('utf8'))
     gpu = mod/'gpu'
     patch(gpu/'winhip.rs',
         ('const CODE:', '''const GPU_CODE: [[&[u8];3];2] = [

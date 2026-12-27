@@ -1,5 +1,5 @@
-// Pack Bob's existing binned-SAH nodes; leaf vertices and attributes have
-// already been permuted together. The high five bits store the leaf count.
+// Leaf offsets refer to the final upload order, not the original part
+// order. The high five bits store the leaf count.
 fn pack_pairs(bvh: &super::Bvh) -> Result<(Vec<BvhNode>, u32), String> {
     if bvh.tris.is_empty() { return Ok((Vec::new(),0)); }
     if bvh.tris.len() >= 1<<27 { return Err("HIP triangle limit exceeded".into()); }

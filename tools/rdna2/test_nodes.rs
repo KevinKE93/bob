@@ -3,6 +3,19 @@ type F4 = [f32;4];
 struct BvhNode([F4;4]);
 include!("rt_nodes.rs");
 
+fn pack_rt(pairs:&[BvhNode], root:u32, vertices:&[F4])
+    -> Result<(Vec<[u32;32]>,Vec<[u32;16]>,u32),String> {
+    let (nodes,root) = pack_rt_nodes(pairs,root,vertices.len()/3)?;
+    let triangles = vertices.chunks_exact(3).enumerate()
+        .map(|(i,v)| rt_triangle(i,v.try_into().unwrap())).collect();
+    Ok((nodes,triangles,root))
+}
+
+#[test]
+fn reject_unencodable_leaf_range() {
+    assert!(pack_rt_nodes(&[],0,(1<<25)+1).unwrap_err().contains("25 bits"));
+}
+
 fn leaf(start:u32,len:u32)->u32 { (len<<27)|start }
 
 fn binary(left:u32,right:u32)->BvhNode {

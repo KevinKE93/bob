@@ -86,10 +86,23 @@ def render(source):
 '''+source[end:]
     source=once(source,'        stack = Vec::new();\n','')
     source=once(source,'mut attrs: Vec<TriAttr>) -> Bvh {','mut attrs: Vec<TriAttr>, gpu:bool) -> Bvh {')
+    source=once(source,'struct Bvh {','struct Bvh {\n    order: Vec<usize>,')
+    source=once(source,'        let mut q = vec![0usize; n];',
+                '        if !gpu {\n        let mut q = vec![0usize; n];')
+    source=once(source,'Bvh { pairs, quads, root: kid(0), tris, attrs }',
+                'Bvh { pairs, quads, root: kid(0), tris, attrs, order: idx }')
     source=once(source,'let (quads, first) = quads(&nodes, &tris);',
-                '''let (quads,first) = if gpu {
+                '''}
+        let (quads,first) = if gpu {
             (Vec::new(),nodes.iter().map(|node|node.start).collect::<Vec<u32>>())
         } else {quads(&nodes,&tris)};''')
+    # Keep the CDF in exactly the same order as the packed primitives.
+    source=once(source,'    while k < bvh.tris.len() {',
+                '''    while k < bvh.tris.len() {
+        let original = if gpu { bvh.order[k] } else { k };''')
+    source=once(source,'(*bvh.attrs.at(k)).mat','(*bvh.attrs.at(original)).mat')
+    source=once(source,'bvh.tris[k].e1.cross(bvh.tris[k].e2)',
+                'bvh.tris[original].e1.cross(bvh.tris[original].e2)')
     source=once(source,'let bvh = Bvh::build(tris, attrs);','let bvh = Bvh::build(tris, attrs, gpu);')
     source=once(source,'light_mode: u32, clock: C','light_mode: u32, warm: &mut Warmup, clock: C')
     source=once(source,'nlights, rt, light_mode);','nlights, rt, light_mode, warm);')
