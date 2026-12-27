@@ -7,6 +7,10 @@ HERE=Path(__file__).resolve().parent
 
 
 def model(source):
+    # v1.0.1's compatibility pass emits two attributes on placements.
+    # Newer Rust compilers are phasing out duplicate function attributes.
+    source=once(source,'#[inline(never)]\n#[inline(never)]\nfn placements(',
+                '#[inline(never)]\nfn placements(')
     source=once(source,'                let ts = self.tools(&a)?;\n                for t in &ts {',
         '''                let ts = self.tools(&a)?;
                 if let Some(result)=crate::csg::through_cuts(&base,&ts) {
@@ -230,4 +234,6 @@ def optimize(wd):
     p=wd/'csg.rs'
     key='pub fn union_all(mut parts: Vec<Mesh>) -> Mesh {'
     csg=once(p.read_text('utf8'),key,key+'\n    if let Some(m)=separated_union(&parts) {return m;}')
+    csg=once(csg,'let mut loops = walk_loops(&de, &next, &pts)?;',
+             'let loops = walk_loops(&de, &next, &pts)?;')
     p.write_text(csg+'\n'+(HERE/'disjoint.rs').read_text('utf8')+'\n'+(HERE/'through.rs').read_text('utf8'),'utf8',newline='\n')
