@@ -32,13 +32,31 @@ def sampled(kernel, balanced):
     return (s[:start]+(HERE/('reservoir.hip' if balanced else 'lighting.hip')).read_text('utf8')+'\n'+s[end:]).encode()
 
 
+def quality(kernel):
+    # A scalar lobe choice must not split a 2D sample across Sobol pairs.
+    s=once(kernel.decode(),'if (dim < 24u)', 'if (dim < 64u)')
+    s=once(s,'    BOB_DEV F2 pair() {','''    BOB_DEV void align_pair() { dim += dim & 1u; }
+    BOB_DEV F2 pair() {
+        align_pair();''')
+    s=once(s,'            for (u32 j = 0; j < nSamples; ++j) {',
+           '''            for (u32 j = 0; j < nSamples; ++j) {
+                rng.align_pair();''')
+    marker='extern "C" __global__ void trace_pixels('
+    s=once(s,marker,(HERE/'film.hip').read_text('utf8')+'\n'+marker)
+    s=once(s,'pcoord + rng.pair()', 'pcoord + film_sample(rng,cfg->frame.z)')
+    start=s.index('extern "C" __global__ void denoise_atrous(')
+    end=s.index('// Final image stages',start)
+    return (s[:start]+(HERE/'detail.hip').read_text('utf8')+'\n'+s[end:]).encode()
+
+
 def extend(wd, kernel, soft):
     patch(wd/'cli.rs',
-        ('gpu: bool,','gpu: bool, rt: bool, light_mode: u32,'),
-        ('Opts { gpu: false,','Opts { gpu: false, rt: false, light_mode: 0,'),
+        ('gpu: bool,','gpu: bool, rt: bool, light_mode: u32, quality: bool,'),
+        ('Opts { gpu: false,','Opts { gpu: false, rt: false, light_mode: 0, quality: false,'),
         ('"--gpu" => o.gpu = true,','"--gpu" => { o.gpu = true; o.rt = false; },'),
         ('"--cpu" => o.gpu = false,','''"--cpu" => { o.gpu = false; o.rt = false; },
             "--rt" => { o.gpu = true; o.rt = true; },
+            "--quality" => o.quality = true,
             "--light-mode" => {
                 o.light_mode = match next(i)?.as_str() {
                     "full" => 0, "balanced" => 1, "preview" => 2,
@@ -50,13 +68,16 @@ def extend(wd, kernel, soft):
                 o.rt = matches!(device.as_str(), "hiprt" | "rt");
                 o.gpu = match device.as_str() {
                     "hiprt" | "rt" => true,'''),
-        ('    if o.gpu && o.renders.is_empty()', '''    if !o.gpu && o.light_mode>0 {
+        ('    if o.gpu && o.renders.is_empty()', '''    if o.quality && (!o.gpu || o.light_mode>0) {
+        return Err(st("--quality requires --gpu or --rt and full light sampling"));
+    }
+    if !o.gpu && o.light_mode>0 {
         return Err(st("--light-mode requires --gpu or --rt"));
     }
     if o.gpu && o.renders.is_empty()'''),
         ('--device expects hip or cpu','--device expects hip, hiprt or cpu'),
-        ('--device hip|cpu','--rt (RDNA2 hardware intersections), --device hip|hiprt|cpu, --light-mode full|balanced|preview (GPU, full by default)'),
-        ('render::render(sc, &all, o.gpu,','render::render(sc, &all, o.gpu, o.rt, o.light_mode,'),
+        ('--device hip|cpu','--rt (RDNA2 hardware intersections), --device hip|hiprt|cpu, --light-mode full|balanced|preview (GPU, full by default), --quality (GPU, full lighting)'),
+        ('render::render(sc, &all, o.gpu,','render::render(sc, &all, o.gpu, o.rt, if o.quality {3} else {o.light_mode},'),
         ('--gpu accelerates rendering only.', '--gpu and --rt accelerate rendering only.'),
         ('CPU + HIP gfx1030','CPU + HIP + RDNA2 RT gfx1030 lighting+CSG'),
         (r'say(&format!("hip    {}\n", render::device()?));',
@@ -78,8 +99,8 @@ def extend(wd, kernel, soft):
     };
 '''),
         ('nlights: usize,\n)','nlights: usize,\n    rt: bool,\n    light_mode: u32,\n)'),
-        ('    let cfg = Config {', '''    let light_mode=if lights.len()>=4 {light_mode} else {0};
-    let mode_name=["full","balanced","preview"][light_mode as usize];
+        ('    let cfg = Config {', '''    let light_mode=if lights.len()>=4 || light_mode==3 {light_mode} else {0};
+    let mode_name=["full","balanced","preview","full quality=on"][light_mode as usize];
     let cfg = Config {'''),
         ('jobs={}', 'jobs={} light_mode={mode_name}'),
         ('let (nodes, root) = pack_pairs(bvh)?;', '''let (nodes, root) = pack_pairs(bvh)?;
@@ -121,9 +142,9 @@ BOB_DEV F3 geometric_normal(''')
         raise RuntimeError('Unexpected gfx1030 RT instruction count')
     (gpu/'gfx1030-rt.co').write_bytes(obj)
     # Keep full-sampling machine code unchanged when grouped sampling is off.
-    for mode in ('balanced','preview'):
+    for mode in ('balanced','preview','quality'):
         for backend,src in [('hip',kernel),('rt',code.encode())]:
-            obj = base.compile_device(sampled(src, mode=='balanced'))
+            obj = base.compile_device(quality(src) if mode=='quality' else sampled(src,mode=='balanced'))
             (gpu/f'{mode}-{backend}.co').write_bytes(obj)
 
 

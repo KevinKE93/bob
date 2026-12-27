@@ -96,7 +96,7 @@ def inspect_exe(exe):
         print('ELF gfx1030 sha256',hashlib.sha256(elf).hexdigest(), 'RT instructions', len(rays))
         counts.append(len(rays))
         for line in rays:print(line)
-    assert len(counts)==6 and counts.count(0)==3 and sorted(counts)[3]>=4,counts
+    assert len(counts)==8 and counts.count(0)==4 and sorted(counts)[4]>=4,counts
 
 
 if __name__=='__main__':

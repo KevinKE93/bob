@@ -13,11 +13,14 @@ python -B build.py $exe --cache $work
 & $exe devices
 rustc --edition=2021 --test test_nodes.rs -o "$work\nodes.exe"
 & "$work\nodes.exe"
+rustc --edition=2021 --test layout.rs -o "$work\layout.exe"
+& "$work\layout.exe"
 python -B probe.py $exe
 python -B test_model.py $exe
 python -B test_through.py $exe
 python -B test_lighting.py $exe
 python -B test_phases.py $exe
+python -B test_quality.py $exe
 curl.exe -fsSL https://codeload.github.com/Bndrwe/bob/zip/refs/tags/v1.0.1 -o "$work\bob101.zip"
 python -B verify.py "$work\rt.csv" --exe $exe --archive "$work\bob101.zip" --rt
 python -B verify.py "$work\hip.csv" --exe $exe --archive "$work\bob101.zip"
@@ -49,9 +52,19 @@ The JSON `upload` value also includes device selection, module loading, allocati
 
 tree.rs links independently built SAH subtrees without changing primitive order. GPU rendering skips CPU-only SIMD packing. winhip.rs overlaps first allocation with CPU preparation and limits outstanding short trace tiles to eight on the same stream. rt_walk.hip inlines the traversal routine. Floating-point intersection differences between CPU, HIP and RT are expected.
 
+### Optional quality mode
+
+`bob render --rt --quality --scene --spp 64 --out still.png model.pipe` uses full light sampling.
+It also works with `--gpu`. The CLI rejects combinations with CPU, balanced and preview.
+The command respects the scene's denoise, exposure, bloom and transparency settings.
+
+* The camera stratifies both axes on a near-square grid when the sample count permits, falling back to the scrambled Sobol pair otherwise. Direction draws start on pair boundaries. The quality module uses the first 64 low-discrepancy dimensions before the PCG fallback. See [pbrt on padded Sobol sampling](https://www.pbr-book.org/4ed/Sampling_and_Reconstruction/Sobol_Samplers).
+* With denoising enabled, four [edge-aware wavelet passes](https://cg.ivd.kit.edu/publications/pubhanika/2010_atrous.pdf) use a fixed centre weight, differences of mean normals, albedo and a symmetric luminance window. The last pass limits the correction by the pixel's standard error. It does not filter coverage. As with any denoiser, compare fine highlights with a high-sample raw image.
+* Use `render(denoise=false)` to isolate sampling. For a speed-only comparison omit `--quality` and run `python -B test_pipeline.py PREVIOUS_EXE NEW_EXE` to compare the decoded pixels.
+
 ### Multi-light rendering
 
-The default sampler still visits every light. For a GPU render with at least four lights the CLI also accepts `--light-mode balanced` and `--light-mode preview`. The render log records the effective mode. Both alternatives work with either `--gpu` or `--rt`. Each backend and mode has a separate embedded module so the default path keeps its old machine code. The new samplers trade noise for time.
+The default sampler still visits every light. For a GPU render with at least four lights the CLI also accepts `--light-mode balanced` and `--light-mode preview`. The render log records the effective mode. Both alternatives work with either `--gpu` or `--rt`. Each backend and mode has a separate embedded module to keep their sampling implementations independent. The new samplers trade noise for time.
 
 * **full** samples each direct source per surface hit.
 * **balanced** draws the original four unoccluded light samples per group. In reservoir.hip it chooses a single shadow ray with probability proportional to each candidate's estimated contribution, then divides the original *visible and clamped* term by its selection probability. Per-light MIS remains intact and shadow selection uses a separate key to avoid perturbing the BSDF sampler.
@@ -68,7 +81,7 @@ foreach ($mode in 'full','balanced','preview') {
 }
 ```
 
-Use `eval_ms` for the first command. For the renders, compare `elapsed_ms - eval_ms` to include GPU initialization and output, or the logged `trace` for path tracing alone. Use `--gpu` in place of `--rt` for software traversal. The plate render uses 24 samples per pixel, six bounces and no denoising. At a fixed sample count the new modes can have visibly more noise.
+Use `eval_ms` for the first command. For the renders, compare `elapsed_ms` for evaluation through output, or the logged `trace` for path tracing alone. Subtracting `eval_ms` excludes the part of GPU initialization that overlaps evaluation. Use `--gpu` in place of `--rt` for software traversal. The plate render uses 24 samples per pixel, six bounces and no denoising. At a fixed sample count the new modes can have visibly more noise.
 
 ## Sources and notices
 

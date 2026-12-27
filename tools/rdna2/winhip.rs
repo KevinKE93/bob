@@ -10,9 +10,9 @@ type Ptr = *mut c_void;
 include!("layout.rs");
 type Status = i32;
 type Result<T> = std::result::Result<T, String>;
-const GPU_CODE: [[&[u8];3];2] = [
-    [CODE,include_bytes!("balanced-hip.co"),include_bytes!("preview-hip.co")],
-    [include_bytes!("gfx1030-rt.co"),include_bytes!("balanced-rt.co"),include_bytes!("preview-rt.co")]
+const GPU_CODE: [[&[u8];4];2] = [
+    [CODE,include_bytes!("balanced-hip.co"),include_bytes!("preview-hip.co"),include_bytes!("quality-hip.co")],
+    [include_bytes!("gfx1030-rt.co"),include_bytes!("balanced-rt.co"),include_bytes!("preview-rt.co"),include_bytes!("quality-rt.co")]
 ];
 const CODE: &[u8] = include_bytes!("gfx1030.co");
 const SYSTEM32: u32 = 0x800;

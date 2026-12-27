@@ -117,7 +117,7 @@ def cli(s):
            '    let mut warm = render::Warmup::new(o.gpu && !o.renders.is_empty());\n    let mut it = Interp::new();')
     s=once(s,'fn render_frame(it:','fn render_frame(warm: &mut render::Warmup, it:')
     s=once(s,'render_frame(&mut it,','render_frame(&mut warm, &mut it,')
-    s=once(s,'o.rt, o.light_mode, ||','o.rt, o.light_mode, warm, ||')
+    s=once(s,'else {o.light_mode}, ||','else {o.light_mode}, warm, ||')
     s=once(s,'    let mut chosen: Vec<(String, Mesh)> = Vec::new();',
            '    let mut chosen: Vec<(&str, &Mesh)> = Vec::new();')
     s=once(s,'            chosen.push((st(n), m.clone()));','            chosen.push((n, m));')
