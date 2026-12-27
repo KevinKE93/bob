@@ -136,8 +136,6 @@ def accelerate_png(s):
 '''+s[end:]
     s=once(s,'    #[inline(never)]\n    fn put(&mut self, bits: u32, count: u32)',
            '    #[inline]\n    fn put(&mut self, bits: u32, count: u32)')
-    s=once(s,'let mut prev = vec![usize::MAX; data.len()];',
-           'let mut prev = vec![usize::MAX; WINDOW];')
     start=s.index('                let mut l = 0;\n                let maxl = if n - i')
     end=s.index('                if l > best_len {',start)
     s=s[:start]+'''                let maxl = (n-i).min(258);
@@ -146,6 +144,27 @@ def accelerate_png(s):
     for k in ('cand','i','k'):
         f='at' if k=='cand' else 'at_mut'
         s=once(s,'(*prev.'+f+'('+k+'))','prev['+k+' & (WINDOW-1)]')
+    begin=s.index('pub fn deflate(data: &[u8]) -> Vec<u8> {')
+    end=s.index('        let mut best_len = 0usize;',begin)
+    s=s[:begin]+'''fn encode_segment(data: &[u8], start:usize, end:usize) -> BitWriter {
+    let mut w = BitWriter { out: Vec::with_capacity((end-start)/4+64), acc: 0, n: 0 };
+    if start==0 { w.put(1,1); w.put(1,2); }
+    let mut head = vec![usize::MAX; WINDOW];
+    let mut prev = vec![usize::MAX; WINDOW];
+    let n = data.len();
+    for k in start.saturating_sub(WINDOW)..start {
+        let h = triplet(data,k);
+        prev[k & (WINDOW-1)] = head[h];
+        head[h] = k;
+    }
+    let mut i=start;
+    while i < end {
+'''+s[end:]
+    s,n=re.subn(r'let h = \(\(\(.*? & \(\(1 << HB\) - 1\);',
+                lambda m:'let h = triplet(data,'+('i' if 'data[i]' in m[0] else 'k')+');',s)
+    if n!=2: raise ValueError('Unexpected deflate hash')
+    s=once(s,'    lit(&mut w, 256);\n    w.flush();\n    w.out\n}',
+           '    debug_assert_eq!(i,end);\n    w\n}')
     start=s.index('fn adler(data: &[u8]) -> u32 {')
     end=s.index('/// RGB or RGBA 8-bit PNG.',start)
     return s[:start]+(HERE/'png.rs').read_text('utf8')+'\n'+s[end:]

@@ -13,7 +13,7 @@ fn check(data: &[u8]) {
 }
 
 fn main() {
-    for n in [0,1,2,3,4,7,8,9,257,258,259,5552,5553,32767,32768,32769,65536,524289] {
+    for n in [0,1,2,3,4,7,8,9,257,258,259,5552,5553,32767,32768,32769,65536,524289,1048576,1245203,5123410] {
         check(&vec![255;n]);
         let mut s = 391u32;
         let mut data:Vec<_> = (0..n).map(|_| {
@@ -27,7 +27,7 @@ fn main() {
         for x in &mut data { *x &= 7; }
         check(&data);
     }
-    println!("PASS: 72 identical deflate streams and checksums");
+    println!("PASS: 84 identical deflate streams and checksums");
 }
 '''
 
