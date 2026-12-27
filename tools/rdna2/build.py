@@ -44,6 +44,19 @@ def quality(kernel):
     marker='extern "C" __global__ void trace_pixels('
     s=once(s,marker,(HERE/'film.hip').read_text('utf8')+'\n'+marker)
     s=once(s,'pcoord + rng.pair()', 'pcoord + film_sample(rng,cfg->frame.z)')
+    # Count similar neighbours whose estimated error exceeds 15% of
+    # luminance. Carry the resulting flag in the sign of the deviation.
+    s=once(s,'float neighborMax = 0.0f, varianceSum = 0.0f;',
+           'u32 uncertain = 0; float neighborMax = 0.0f, varianceSum = 0.0f;')
+    s=once(s,'varianceSum += variance;','''varianceSum += variance;
+            if (variance > 0.0225f*(l+0.005f)*(l+0.005f)) {
+                const u32 j = u32(qy)*w+u32(qx);
+                const F3 da = a-xyz(pixels[j].albedo)*inv;
+                const F3 dn = (xyz(pixels[i].normal)-xyz(pixels[j].normal))*inv;
+                uncertain += dot(dn,dn)+4.0f*dot(da,da) < 0.01f;
+            }''')
+    s=once(s,'dst[i] = f4(c / vmax(a, 0.01f), sd);',
+           'dst[i] = f4(c / vmax(a, 0.01f), uncertain >= 4u ? -sd : sd);')
     start=s.index('extern "C" __global__ void denoise_atrous(')
     end=s.index('// Final image stages',start)
     return (s[:start]+(HERE/'detail.hip').read_text('utf8')+'\n'+s[end:]).encode()
@@ -79,7 +92,7 @@ def extend(wd, kernel, soft):
         ('--device hip|cpu','--rt (RDNA2 hardware intersections), --device hip|hiprt|cpu, --light-mode full|balanced|preview (GPU, full by default), --quality (GPU, full lighting)'),
         ('render::render(sc, &all, o.gpu,','render::render(sc, &all, o.gpu, o.rt, if o.quality {3} else {o.light_mode},'),
         ('--gpu accelerates rendering only.', '--gpu and --rt accelerate rendering only.'),
-        ('CPU + HIP gfx1030','CPU + HIP + RDNA2 RT gfx1030 frame+quality'),
+        ('CPU + HIP gfx1030','CPU + HIP + RDNA2 RT gfx1030 frame+quality-r2'),
         (r'say(&format!("hip    {}\n", render::device()?));',
          r'''say(&format!("hip    {}\n", render::device()?));
             say("hiprt  same gfx1030 GPU, RDNA2 hardware BVH4 + triangles (--rt)\n");'''))

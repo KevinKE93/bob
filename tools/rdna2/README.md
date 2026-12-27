@@ -21,6 +21,7 @@ python -B test_through.py $exe
 python -B test_lighting.py $exe
 python -B test_phases.py $exe
 python -B test_quality.py $exe
+python -B test_sparse.py $exe
 python -B test_png.py
 python -B test_reuse.py $exe
 curl.exe -fsSL https://codeload.github.com/Bndrwe/bob/zip/refs/tags/v1.0.1 -o "$work\bob101.zip"
@@ -76,7 +77,8 @@ It also works with `--gpu`. The CLI rejects combinations with CPU, balanced and 
 The command respects the scene's denoise, exposure, bloom and transparency settings.
 
 * The camera stratifies both axes on a near-square grid when the sample count permits, falling back to the scrambled Sobol pair otherwise. Direction draws start on pair boundaries. The quality module uses the first 64 low-discrepancy dimensions before the PCG fallback. See [pbrt on padded Sobol sampling](https://www.pbr-book.org/4ed/Sampling_and_Reconstruction/Sobol_Samplers).
-* With denoising enabled, four [edge-aware wavelet passes](https://cg.ivd.kit.edu/publications/pubhanika/2010_atrous.pdf) use a fixed centre weight, differences of mean normals, albedo and a symmetric luminance window. The last pass limits the correction by the pixel's standard error. It does not filter coverage. As with any denoiser, compare fine highlights with a high-sample raw image.
+* With denoising enabled, four [edge-aware wavelet passes](https://cg.ivd.kit.edu/publications/pubhanika/2010_atrous.pdf) compare mean normals, albedo and luminance. If at least four similar pixels in a 3×3 neighbourhood show substantial variance, the first two passes widen to 5×5. The last pass limits corrections using the pixel's standard error and a capped estimate from the neighbourhood. This helps when a pixel has missed a rare light path and its own variance is zero. Coverage stays unfiltered. Compare fine highlights with a high-sample raw image.
+* `test_sparse.py` renders a room lit through a side opening. It checks the error against an independent 1024-sample reference at two seeds on both backends.
 * Use `render(denoise=false)` to isolate sampling. For a speed-only comparison omit `--quality` and run `python -B test_pipeline.py PREVIOUS_EXE NEW_EXE` to compare the decoded pixels.
 
 ### Multi-light rendering
