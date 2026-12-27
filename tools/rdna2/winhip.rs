@@ -7,8 +7,13 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 type Ptr = *mut c_void;
+include!("layout.rs");
 type Status = i32;
 type Result<T> = std::result::Result<T, String>;
+const GPU_CODE: [[&[u8];3];2] = [
+    [CODE,include_bytes!("balanced-hip.co"),include_bytes!("preview-hip.co")],
+    [include_bytes!("gfx1030-rt.co"),include_bytes!("balanced-rt.co"),include_bytes!("preview-rt.co")]
+];
 const CODE: &[u8] = include_bytes!("gfx1030.co");
 const SYSTEM32: u32 = 0x800;
 
@@ -130,10 +135,10 @@ impl Drop for Frame {
 }
 
 impl Frame {
-    fn load(api: &'static Api) -> Result<Self> {
+    fn load(api: &'static Api, rt: bool, light_mode: u32) -> Result<Self> {
         let mut module = null_mut();
-        unsafe { api.check((api.module_load)(&mut module,CODE.as_ptr()),"Loading gfx1030 module")?; }
-        Ok(Self { api, module, buffers: Vec::with_capacity(16) })
+        unsafe { api.check((api.module_load)(&mut module,GPU_CODE[rt as usize][light_mode as usize].as_ptr()),"Loading gfx1030 module")?; }
+        Ok(Self { api, module, buffers: Vec::with_capacity(2) })
     }
 
     fn buffer(&mut self, length: usize) -> Result<Ptr> {
@@ -141,6 +146,19 @@ impl Frame {
         unsafe { self.api.check((self.api.alloc)(&mut p,length.max(16)),"hipMalloc")?; }
         self.buffers.push(p);
         Ok(p)
+    }
+
+    fn arena<const N:usize>(&mut self, sizes:[usize;N]) -> Result<[Ptr;N]> {
+        let (offsets,total) = layout(sizes).ok_or("GPU allocation size overflow")?;
+        if let Ok(base) = self.buffer(total) {
+            return Ok(offsets.map(|n| base.wrapping_byte_add(n)));
+        }
+        // A fragmented device heap may still have room for each array.
+        let mut parts = [null_mut();N];
+        for (p,len) in parts.iter_mut().zip(sizes) {
+            *p = self.buffer(len)?;
+        }
+        Ok(parts)
     }
 
     fn function(&self, name: &str) -> Result<Ptr> {
@@ -177,7 +195,7 @@ fn ms(t: Instant) -> f64 { t.elapsed().as_secs_f64() * 1000.0 }
 // Safety: input blobs refer to live, initialized arrays packed by gpu::render.
 // Their layouts match the static assertions in the COMGR compilation.
 pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
-                            rgba: &mut [u8], frame: [u32;4]) -> Result<Stats> {
+                            rgba: &mut [u8], frame: [u32;4], rt: bool, light_mode: u32) -> Result<Stats> {
     let [w,h,spp,bounces] = frame;
     let count = w as usize * h as usize;
     if count == 0 || count > 1<<25 || spp == 0 || spp > 65536 || rgba.len() != count*4
@@ -187,25 +205,26 @@ pub(super) unsafe fn execute(data: &[Blob;10], settings: F4, denoise: bool,
     let t0 = Instant::now();
     let mut phase = crate::timing::Timer::start();
     let (api,name) = driver()?;
-    let mut dev = Frame::load(api)?;
+    let mut dev = Frame::load(api,rt,light_mode)?;
     phase.lap("device_module");
     let mut copy_ms = 0.;
-    let mut buf = [null_mut();10];
-    for (src,dst) in data.iter().zip(&mut buf) {
-        *dst = dev.buffer(src.length)?;
+    let buf = dev.arena::<10>(std::array::from_fn(|i| data[i].length))?;
+    for (src,dst) in data.iter().zip(&buf) {
         if src.length > 0 {
             let before = Instant::now();
             api.check((api.copy)(*dst,src.bytes,src.length,1),"Uploading Bob scene")?;
             copy_ms += ms(before);
         }
     }
+    if rt && (buf[9] as usize % 128 != 0 || buf[1] as usize % 64 != 0) {
+        return Err("Unaligned hardware BVH allocation".into());
+    }
     let cfg = buf[0];
-    let paths = dev.buffer(count*48)?;
-    let a = dev.buffer(count*16)?;
     let bloom = settings[2] > 0.0;
-    let b = if denoise || bloom { dev.buffer(count*16)? } else { null_mut() };
-    let c = if bloom { dev.buffer(count*16)? } else { null_mut() };
-    let out = dev.buffer(count*4)?;
+    let [paths,a,b,c,out] = dev.arena([
+        count*48,count*16,if denoise || bloom { count*16 } else { 0 },
+        if bloom { count*16 } else { 0 },count*4,
+    ])?;
     let trace_kernel = dev.function("trace_pixels")?;
     phase.lap("buffers_and_copy");
     if phase.enabled() {

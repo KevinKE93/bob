@@ -93,20 +93,7 @@ def extend(wd, kernel, soft):
         ('render backend=hip ','render backend={backend} '),
         append='\n'+(HERE/'rt_nodes.rs').read_text('utf8')+'\n'+(HERE/'packing.rs').read_text('utf8'))
     gpu = mod/'gpu'
-    patch(gpu/'winhip.rs',
-        ('const CODE:', '''const GPU_CODE: [[&[u8];3];2] = [
-    [CODE,include_bytes!("balanced-hip.co"),include_bytes!("preview-hip.co")],
-    [include_bytes!("gfx1030-rt.co"),include_bytes!("balanced-rt.co"),include_bytes!("preview-rt.co")]
-];
-const CODE:'''),
-        ("fn load(api: &'static Api)", "fn load(api: &'static Api, rt: bool, light_mode: u32)"),
-        ('&mut module,CODE.as_ptr()', '&mut module,GPU_CODE[rt as usize][light_mode as usize].as_ptr()'),
-        ('frame: [u32;4])','frame: [u32;4], rt: bool, light_mode: u32)'),
-        ('Frame::load(api)?','Frame::load(api,rt,light_mode)?'),
-        ('let cfg = buf[0];','''if rt && (buf[9] as usize % 128 != 0 || buf[1] as usize % 64 != 0) {
-        return Err("Unaligned hardware BVH allocation".into());
-    }
-    let cfg = buf[0];'''))
+    (gpu/'layout.rs').write_bytes((HERE/'layout.rs').read_bytes())
     optimize(wd)
     instrument(wd)
     code = kernel.decode()
